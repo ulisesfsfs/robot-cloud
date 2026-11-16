@@ -1,0 +1,216 @@
+# Ojos para RaspiRobot
+
+Proyecto para usar un celular como cámara IP, detectar color, movimiento o
+códigos QR y mostrar el estado de visión en el tablero del RaspiRobot. El flujo
+completo conserva el control del robot y el freno por distancia del SR04; la
+visión solo informa y todavía no controla los motores.
+
+## Requisitos
+
+- Raspberry Pi 3 con Raspberry Pi OS y Python 3.
+- Celular con una app de cámara IP, por ejemplo IP Webcam, y ambos equipos en
+  la misma red.
+- Broker MQTT accesible por la Raspberry Pi y por Node-RED (por ejemplo,
+  Mosquitto).
+- Node-RED con los módulos `node-red-node-pi-gpiod` y `node-red-node-pisrf`
+  requeridos por los nodos GPIO y SR04 del robot.
+
+## Instalar en la Raspberry Pi
+
+La opción recomendada en Raspberry Pi OS es instalar los paquetes del sistema:
+
+```bash
+sudo apt update
+sudo apt install python3-opencv python3-paho-mqtt python3-numpy python3-venv
+```
+
+Desde la carpeta del proyecto, crear un entorno que pueda usar esos paquetes:
+
+```bash
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+```
+
+Si se usa un entorno virtual aislado en otro sistema, instalar las dependencias
+de `requirements.txt`:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+En Raspberry Pi, `opencv-python` de PyPI puede no tener una rueda adecuada para
+el sistema o la arquitectura; en ese caso, usar los paquetes `apt` anteriores
+y no instalar OpenCV con `pip`.
+
+## Ejecutar
+
+### Datos que hay que configurar
+
+Antes de ejecutar, anotá estos datos. Las direcciones IP pueden cambiar al
+conectarse a otra red; confirmalas ese día y no las guardes en el repositorio.
+
+| Dato | Qué valor usar | Dónde configurarlo |
+|---|---|---|
+| URL del video del celular | `http://IP_DEL_CELULAR:PUERTO/video` | En el campo “Cámara en vivo” del dashboard y en `--url` para el detector |
+| Host del broker MQTT | IP o nombre de la computadora donde corre Mosquitto, alcanzable desde la Pi y Node-RED | `--broker` para Python y configuración `Broker MQTT del robot` en Node-RED |
+| Puerto MQTT | Normalmente `1883` | `--puerto` y configuración del broker |
+| Tópico de visión | `robot/vision` | Es el predeterminado del script y el tópico al que se suscribe el flujo |
+| Modo y objetivo | Por ejemplo, modo `color` y color `verde` | Argumentos `--modo` y `--color` |
+| Dirección del dashboard | `http://IP_DE_LA_PI:1880/robot` | Abrir en el navegador; requiere Node-RED en la Pi |
+
+El broker no tiene que correr en la Pi, pero Python y Node-RED deben conectarse
+al mismo broker usando direcciones que ambos puedan alcanzar. Si Node-RED está
+en Docker, `localhost` normalmente no es la computadora anfitriona: usá una IP o
+nombre alcanzable desde el contenedor. La URL del stream se guarda en el
+navegador del dashboard; no queda escrita en el flujo.
+
+### Ejecutar el detector
+
+Iniciá la app de cámara IP en el celular y averiguá la URL de video. Luego:
+
+```bash
+python vision.py --url http://IP_DEL_CELULAR:PUERTO/video \
+  --modo color --color verde --broker HOST_DEL_BROKER --puerto 1883 \
+  --topic robot/vision
+```
+
+El puerto debe coincidir con el configurado en la app. Modos disponibles:
+`color` (`verde`, `azul`, `amarillo`, `rojo`), `movimiento` y `qr`.
+El script no abre una ventana local por defecto: el video se ve en el dashboard.
+Agregar `--ver` solo si se quiere abrir una vista de diagnóstico en la pantalla
+de la computadora que ejecuta Python. Para probar detección sin MQTT, agregar
+`--sin-mqtt` (esto no envía datos al dashboard).
+
+También se pueden pasar la URL y los datos del broker mediante variables de
+entorno, sin editar el código:
+
+```bash
+export VISION_URL="http://IP_DEL_CELULAR:PUERTO/video"
+export MQTT_BROKER="HOST_DEL_BROKER"
+export MQTT_PORT=1883
+export MQTT_TOPIC="robot/vision"
+python vision.py --modo color --color verde
+```
+
+`--url` y `--broker` también pueden pasarse como argumentos y prevalecen sobre
+las variables de entorno. El modo y el color se seleccionan con argumentos.
+`VISION_URL` es obligatorio si no se da `--url`. El broker predeterminado es
+`localhost`; usalo solo si Mosquitto corre en el mismo equipo donde se ejecuta
+Python.
+
+## Integrar con el tablero del robot y probar MQTT
+
+`flows/flow_vision.json` contiene el flujo completo exportado del robot
+(movimiento, tablero web, servo y SR04), una vista en vivo configurable de la
+cámara del celular y el indicador de detección recibido por MQTT. Antes de
+reemplazar el flujo de Node-RED, exportá una copia de seguridad. Si ya
+importaste flujos anteriores de este proyecto,
+eliminá únicamente sus pestañas `Movimiento robot`, `Robot Dashboard` y
+`Vision RaspiRobot` (si existen) antes de importar el flujo completo; así
+evitás dejar controles o rutas HTTP duplicadas. No borres otras pestañas tuyas.
+
+1. Importar `flows/flow_vision.json` desde el menú de Node-RED (Import > select
+   a file). En la configuración `Broker MQTT del robot`, reemplazar
+   `CAMBIAR_HOST_DEL_BROKER` por el host del broker que Node-RED pueda alcanzar.
+   Para Mosquitto en la misma computadora que Node-RED, `localhost` sirve; con
+   Node-RED en Docker, `localhost` apunta al contenedor, no al host.
+2. Confirmar que Node-RED tiene los módulos GPIO/SR04 instalados. En una
+   computadora sin Raspberry Pi, esos nodos de hardware no funcionarán; se
+   puede probar la conexión MQTT y la página del tablero, pero no los motores
+   ni el sensor.
+3. Implementar el flujo y abrir `http://IP_DE_LA_MAQUINA_NODE_RED:1880/robot`.
+   En la sección “Cámara en vivo”, ingresá la URL del celular
+   (por ejemplo `http://IP_DEL_CELULAR:8080/video`) y presioná “Conectar”. La
+   dirección se guarda solo en el navegador; no se agrega al flujo del repo.
+   El celular debe seguir transmitiendo y el navegador que muestra el tablero
+   debe poder acceder a esa URL.
+4. Ejecutar `vision.py` con `--broker` apuntando al mismo broker. El script y
+   Node-RED deben usar el mismo tópico `robot/vision`. El tablero mostrará modo,
+   detección y posición mientras el script siga ejecutándose. La vista del
+   video y el proceso de detección son independientes.
+
+Para observar mensajes desde una terminal adicional:
+
+```bash
+mosquitto_sub -h HOST_DEL_BROKER -t robot/vision -v
+```
+
+Cada mensaje es JSON, por ejemplo:
+
+```json
+{"detectado":true,"x":0.31,"area":0.05,"modo":"color"}
+```
+
+`x` es la posición horizontal normalizada (0 izquierda, 0.5 centro, 1 derecha);
+`area` es la fracción de imagen ocupada y solo aproxima el tamaño aparente.
+En modo QR también se publica `texto`.
+
+### Si el video se ve lento o se traba
+
+El video del dashboard va directamente del celular al navegador. El parámetro
+`--hz` de `vision.py` limita solo la frecuencia de mensajes de detección MQTT;
+no aumenta los FPS de la cámara. Ajustá en la app del celular una resolución
+moderada (por ejemplo 640x480 o 320x240), bajá la calidad si la red está
+cargada y seleccioná una tasa de cuadros estable. Confirmá que el stream abra
+sin cortes directamente desde el navegador en
+`http://IP_DEL_CELULAR:PUERTO/video` y que ambos equipos estén en una red local
+con buena señal Wi-Fi. Luego ingresá esa misma URL en el panel “Cámara en vivo”.
+
+La detección procesa cuadros reducidos a 320x240 para limitar el trabajo en la
+Raspberry Pi. Si el video del navegador está fluido pero las detecciones llegan
+con demora, revisar carga de CPU de la Pi y reducir `--hz` (por ejemplo
+`--hz 5`); esto reduce publicaciones MQTT, no los FPS del video.
+
+El indicador de detección marca que no hay señal si no recibe un mensaje en
+3 segundos. El video en vivo se conecta directamente desde el navegador al
+celular y puede seguir viéndose aunque `vision.py` esté detenido. Para
+actualizar detecciones y posición, sí se necesita el script en ejecución. La
+integración no activa conducción automática: los
+comandos del joystick y el freno del SR04 conservan su funcionamiento original.
+
+## Orden sugerido de pruebas
+
+1. Confirmar que celular y Pi se ven en la misma red y que la URL de video abre.
+2. Ejecutar la detección con `--sin-mqtt` y verificar el encuadre y el
+   color; ajustar la luz y probar movimiento y QR si corresponde.
+3. Probar Mosquitto por separado con `mosquitto_sub` y comprobar el tópico.
+4. Importar Node-RED, configurar el broker y confirmar que su Debug recibe los
+   mensajes publicados por el script (sin `--sin-mqtt`).
+5. Repetir varias veces y registrar resolución, FPS observados y latencia
+   aproximada para el informe. El script actual no calcula esas métricas.
+6. Guardar aparte un video de respaldo donde se vea la detección y Node-RED
+   reaccionando. No se incluye un video porque aún no hay una captura del
+   proyecto.
+7. Con el robot presente, confirmar el mapeo de motores y probar primero a
+   velocidad baja; consultar [`docs/pines.md`](docs/pines.md).
+
+## Problemas conocidos y seguridad
+
+- Si `venv` muestra `externally-managed-environment`, no instalar paquetes en
+  el Python administrado por el sistema. Crear el entorno como arriba con
+  `--system-site-packages` y usar los paquetes `apt`.
+- Si no llegan imágenes, revisar que la app siga transmitiendo, la ruta
+  (`/video`), el puerto y que la red permita conexiones entre dispositivos.
+- Si Node-RED está en Docker, configurar en el broker una dirección accesible
+  desde el contenedor. Revisar también el firewall y que Mosquitto escuche en
+  la interfaz de red necesaria.
+- No guardar contraseñas, claves privadas, certificados ni IPs personales en el
+  código o en el flujo. El `.gitignore` excluye `.env` y archivos `*.pem`, pero
+  revisar los cambios antes de publicar.
+
+## Actualizar el repositorio de GitHub
+
+El proyecto debe mantenerse en el repositorio privado de la cuenta correcta.
+Después de revisar los cambios, subilos desde esta carpeta:
+
+```bash
+git status
+git add README.md docs/pines.md flows/flow_vision.json
+git diff --cached --check
+git commit -m "Integrar estado de camara al flujo del robot"
+git push
+```
+
+Si aún no creaste el repositorio privado en la otra cuenta, hacelo allí y
+configurá `origin` con su URL antes de subir. Revisá que no haya secretos o
+archivos locales en los cambios.
