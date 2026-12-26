@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Vision para el robot: lee el stream de IP Webcam, analiza cada cuadro con OpenCV
-y publica el resultado por MQTT (por defecto en el topico robot/vision).
+Vision for the robot: reads the IP Webcam stream, analyzes each frame with OpenCV
+and publishes the result over MQTT (by default on topic robot/vision).
 
-Ejemplos:
-  python vision.py --url http://IP_DEL_CELULAR:PUERTO/video --modo color --color todos
-  python vision.py --url http://IP_DEL_CELULAR:PUERTO/video --modo movimiento
-  python vision.py --url http://IP_DEL_CELULAR:PUERTO/video --modo qr --sin-mqtt
+Examples:
+  python vision.py --url http://PHONE_IP:PORT/video --modo color --color todos
+  python vision.py --url http://PHONE_IP:PORT/video --modo movimiento
+  python vision.py --url http://PHONE_IP:PORT/video --modo qr --sin-mqtt
 
-Mensaje publicado (JSON):
+Published message (JSON):
   {"modo": "color", "detectado": true, "color": "verde",
    "colores": ["verde"], "x": 0.31, "area": 0.05}
-  x    = posicion horizontal del objeto (0 = izquierda, 0.5 = centro, 1 = derecha)
-  area = fraccion de la imagen que ocupa (sirve como estimacion de cercania)
-  En modo qr se agrega "texto" con el contenido del codigo.
+  x    = horizontal position of the object (0 = left, 0.5 = center, 1 = right)
+  area = fraction of the image it covers (used as a rough proximity estimate)
+  In qr mode a "texto" field with the QR code content is added.
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ import time
 import cv2
 import numpy as np
 
-# Rangos HSV (OpenCV: H 0-179, S y V 0-255). Ajustar segun la luz y el objeto.
+# HSV ranges (OpenCV: H 0-179, S and V 0-255). Adjust to lighting and object.
 COLORES = {
     "verde":    [((35, 80, 50), (85, 255, 255))],
     "azul":     [((95, 100, 50), (130, 255, 255))],
@@ -55,13 +55,13 @@ def _detectar_color_hsv(hsv, rangos, area_min):
 
 
 def detectar_color(frame, rangos, area_min=0.002):
-    """Busca la mancha mas grande del color pedido."""
+    """Finds the largest blob of the requested color."""
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     return _detectar_color_hsv(hsv, rangos, area_min)
 
 
 def detectar_colores(frame, area_min=0.002):
-    """Detecta verde, rojo y amarillo a la vez; devuelve el mayor como objetivo."""
+    """Detects green, red and yellow at once; returns the largest as target."""
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     encontrados = []
     for nombre in COLORES_INDICADORES:
@@ -80,7 +80,7 @@ def detectar_colores(frame, area_min=0.002):
 
 
 def detectar_movimiento(gris_prev, frame, umbral=25, area_min=0.01):
-    """Compara con el cuadro anterior. Devuelve (gris_actual, resultado)."""
+    """Compares with the previous frame. Returns (current_gray, result)."""
     gris = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (21, 21), 0)
     if gris_prev is None:
         return gris, {"detectado": False}
@@ -109,10 +109,10 @@ def detectar_qr(frame, detector):
 
 
 class LectorUltimoCuadro:
-    """Lee el video en un hilo aparte y se queda solo con el cuadro mas nuevo.
+    """Reads video in a separate thread and keeps only the newest frame.
 
-    Sin esto, si la Raspberry analiza mas lento de lo que llega el video,
-    los cuadros se acumulan y la deteccion va cada vez mas atrasada (segundos).
+    Without this, if the Raspberry Pi analyzes slower than the video arrives,
+    frames pile up and detection falls further and further behind (seconds).
     """
 
     def __init__(self, url):
@@ -127,7 +127,7 @@ class LectorUltimoCuadro:
         while True:
             ok, frame = cap.read()
             if not ok:
-                print("Sin imagen. Reintentando...", file=sys.stderr)
+                print("No frame received. Retrying...", file=sys.stderr)
                 cap.release(); time.sleep(1); cap = cv2.VideoCapture(self.url)
                 continue
             with self.lock:
@@ -135,7 +135,7 @@ class LectorUltimoCuadro:
                 self.numero += 1
 
     def ultimo(self, despues_de):
-        """Devuelve (numero, cuadro) si hay uno mas nuevo que 'despues_de'."""
+        """Returns (number, frame) if there is a newer one than 'despues_de'."""
         with self.lock:
             if self.cuadro is None or self.numero == despues_de:
                 return despues_de, None
@@ -156,41 +156,41 @@ def crear_cliente_mqtt(host, port):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default=os.getenv("VISION_URL"),
-                    help="stream MJPEG de IP Webcam (o variable VISION_URL)")
+                    help="IP Webcam MJPEG stream (or VISION_URL environment variable)")
     ap.add_argument("--modo", choices=["color", "movimiento", "qr"], default="color")
     ap.add_argument("--color", choices=[*COLORES, "todos"], default="verde",
-                    help="color a detectar o 'todos' para verde, rojo y amarillo")
+                    help="color to detect, or 'todos' for green, red and yellow")
     ap.add_argument("--broker", default=os.getenv("MQTT_BROKER", "localhost"),
-                    help="host del broker MQTT (o variable MQTT_BROKER)")
+                    help="MQTT broker host (or MQTT_BROKER environment variable)")
     ap.add_argument("--puerto", type=int, default=int(os.getenv("MQTT_PORT", "1883")),
-                    help="puerto MQTT (o variable MQTT_PORT)")
+                    help="MQTT port (or MQTT_PORT environment variable)")
     ap.add_argument("--topic", default=os.getenv("MQTT_TOPIC", "robot/vision"),
-                    help="topico MQTT (o variable MQTT_TOPIC)")
+                    help="MQTT topic (or MQTT_TOPIC environment variable)")
     ap.add_argument("--hz", type=float, default=10,
-                    help="maximo de mensajes MQTT por segundo (no cambia los FPS del video)")
+                    help="maximum MQTT messages per second (does not change video FPS)")
     ap.add_argument("--ver", action="store_true",
-                    help="mostrar una ventana local de vista previa (desactivada por defecto)")
-    ap.add_argument("--sin-mqtt", action="store_true", help="solo imprimir, sin publicar")
+                    help="show a local preview window (disabled by default)")
+    ap.add_argument("--sin-mqtt", action="store_true", help="print only, do not publish")
     a = ap.parse_args()
     if not a.url:
-        ap.error("indica --url o configura VISION_URL")
+        ap.error("specify --url or set VISION_URL")
     if a.hz <= 0:
-        ap.error("--hz debe ser mayor que cero")
+        ap.error("--hz must be greater than zero")
 
     cli = None if a.sin_mqtt else crear_cliente_mqtt(a.broker, a.puerto)
     qr = cv2.QRCodeDetector() if a.modo == "qr" else None
     gris_prev, ultimo_envio = None, 0.0
 
-    lector = LectorUltimoCuadro(a.url)      # siempre analiza el cuadro mas nuevo (sin retraso acumulado)
+    lector = LectorUltimoCuadro(a.url)      # always analyzes the newest frame (no growing delay)
     visto = 0
-    print(f"Modo: {a.modo} | Fuente: {a.url} | MQTT: {'no' if cli is None else a.broker + '/' + a.topic}")
+    print(f"Mode: {a.modo} | Source: {a.url} | MQTT: {'no' if cli is None else a.broker + '/' + a.topic}")
 
     while True:
         visto, frame = lector.ultimo(visto)
         if frame is None:
             time.sleep(0.005)
             continue
-        frame = cv2.resize(frame, (320, 240))      # chico = mas rapido en la Raspberry
+        frame = cv2.resize(frame, (320, 240))      # small = faster on the Raspberry Pi
 
         if a.modo == "color":
             if a.color == "todos":
@@ -221,7 +221,7 @@ def main():
                 dibujo = {"verde": (0, 255, 0), "rojo": (0, 0, 255),
                           "amarillo": (0, 255, 255)}.get(res.get("color"), (255, 255, 255))
                 cv2.rectangle(frame, (x, y), (x + bw, y + bh), dibujo, 2)
-            cv2.imshow("vision_robot (q para salir)", frame)
+            cv2.imshow("vision_robot (press q to quit)", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
 

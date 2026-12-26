@@ -1,28 +1,51 @@
-# Ojos para RaspiRobot
+# RaspiRobot Vision — eyes for a Raspberry Pi robot
 
-El proyecto usa un celular como cámara del robot. `vision.py` detecta colores,
-movimiento o códigos QR y envía los resultados por MQTT a Node-RED. El flujo
-también ofrece control manual, lectura del sensor ultrasónico, luces, buzzer y
-seguimiento visual experimental.
+A computer-vision pipeline for a Raspberry Pi robot. A phone is used as the robot's camera:
+`vision.py` reads the HTTP video stream, detects **colors, motion or QR codes** with OpenCV
+and publishes the results over **MQTT** to **Node-RED**. The Node-RED flow renders a
+dashboard, drives the motors, steering servo, LEDs and buzzer over GPIO, reads an HC-SR04
+ultrasonic sensor, and offers an experimental visual-follow mode.
 
-![RaspiRobot con el celular usado como cámara](docs/images/raspirobot.jpg)
+<img src="docs/images/raspirobot.jpg" alt="RaspiRobot with a phone used as the camera" width="320">
 
-## Qué necesitás
+## Architecture
 
-- Raspberry Pi 3 con Raspberry Pi OS.
-- Celular con una app que publique video por HTTP, y una URL de stream accesible
-  (por ejemplo, `http://IP_DEL_CELULAR:8080/video`).
-- Node-RED y Mosquitto accesibles desde la Pi.
-- En Node-RED: `@flowfuse/node-red-dashboard` y `node-red-node-pi-gpiod`.
-- Para el sensor ultrasónico: `python3-rpi.gpio`.
+```
+Phone camera (HTTP MJPEG stream)
+        │  video (never goes through MQTT)
+        ▼
+vision.py on the Raspberry Pi (OpenCV)
+  color / motion / QR detection
+        │  MQTT JSON  topic: robot/vision
+        ▼
+Mosquitto broker
+        │
+        ▼
+Node-RED flow (flows/flow_vision.json)
+  ├─ Dashboard at http://<pi>:1880/robot
+  ├─ GPIO: motors, steering servo, LEDs, buzzer
+  └─ HC-SR04 ultrasonic sensor script
+```
 
-La Pi, el celular y el equipo que abre el dashboard deben poder comunicarse en
-la red. No guardes en el repositorio las direcciones IP de tu red ni
-credenciales.
+The browser connects directly to the phone for the live camera feed; MQTT carries only the
+detection results, not the video.
 
-## Instalar en la Raspberry Pi
+## Requirements
 
-Instalá las dependencias del sistema y prepará el entorno virtual:
+- Raspberry Pi 3 running Raspberry Pi OS.
+- A phone with an app that publishes video over HTTP, and a stream URL reachable from the
+  Pi (for example `http://PHONE_IP:8080/video`).
+- Node-RED and Mosquitto reachable from the Pi.
+- Node-RED modules: `@flowfuse/node-red-dashboard` and `node-red-node-pi-gpiod`.
+- For the ultrasonic sensor: `python3-rpi.gpio`.
+
+The Pi, the phone and the computer that opens the dashboard must be able to reach each
+other on the network. Do not commit your network IP addresses or credentials to the
+repository.
+
+## Install on the Raspberry Pi
+
+Install the system dependencies and prepare the virtual environment:
 
 ```bash
 sudo apt update
@@ -33,115 +56,145 @@ python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 ```
 
-En Raspberry Pi OS, instalar OpenCV con `apt` y usar
-`--system-site-packages` permite que el entorno vea `cv2`. No uses `sudo pip`
-ni `--break-system-packages`. En otros sistemas, podés instalar las
-dependencias del proyecto con `python -m pip install -r requirements.txt`.
+On Raspberry Pi OS, installing OpenCV with `apt` and creating the virtual environment with
+`--system-site-packages` lets it see `cv2`. Do not use `sudo pip` or
+`--break-system-packages`. On other systems you can install the Python dependencies from
+`requirements.txt`:
 
-Si la Pi no tiene acceso a GitHub, copiá el proyecto como ZIP desde otra
-computadora:
+```bash
+python -m pip install -r requirements.txt
+```
+
+If the Pi has no access to GitHub, copy the project as a ZIP from another computer:
 
 ```bash
 git archive --format=zip -o ../robot-cloud.zip HEAD
-scp ../robot-cloud.zip USUARIO@IP_DE_LA_PI:~
+scp ../robot-cloud.zip USER@PI_IP:~
 ```
 
-Luego, en la Pi:
+Then, on the Pi:
 
 ```bash
 mkdir -p ~/robot-cloud
 unzip -o ~/robot-cloud.zip -d ~/robot-cloud
 ```
 
-## Ejecutar la detección
+## Run the detection
 
-1. Iniciá la app de cámara del celular y anotá su URL de video.
-2. Comprobá que Mosquitto esté activo:
+1. Start the phone camera app and note its video URL.
+2. Make sure Mosquitto is running:
 
    ```bash
    sudo systemctl enable --now mosquitto
    ```
 
-3. Desde `~/robot-cloud`, activá el entorno y ejecutá:
+3. From `~/robot-cloud`, activate the environment and run:
 
    ```bash
    source .venv/bin/activate
-   python vision.py --url http://IP_DEL_CELULAR:8080/video \
+   python vision.py --url http://PHONE_IP:8080/video \
      --modo color --color todos --broker localhost
    ```
 
-`--color todos` detecta verde, rojo y amarillo. También están disponibles los
-modos `movimiento` y `qr`; para seleccionar un solo color, usá `verde`, `rojo`,
-`amarillo` o `azul`. El tópico MQTT predeterminado es `robot/vision` y el
-puerto, `1883`. Para evitar escribir la URL cada vez, también se puede definir
-`VISION_URL`; `MQTT_BROKER`, `MQTT_PORT` y `MQTT_TOPIC` permiten configurar el
-broker y el tópico.
+`--color todos` detects green, red and yellow. The `movimiento` (motion) and `qr` modes are
+also available; to pick a single color use `verde`, `rojo`, `amarillo` or `azul`. The
+default MQTT topic is `robot/vision` and the default port is `1883`. To avoid typing the
+URL every time you can set `VISION_URL`; `MQTT_BROKER`, `MQTT_PORT` and `MQTT_TOPIC`
+configure the broker and topic.
 
-Para comprobar la cámara sin enviar mensajes MQTT, agregá `--sin-mqtt`. Para
-abrir una ventana local de diagnóstico, agregá `--ver`. La cámara en el
-dashboard se conecta directamente desde el navegador al celular; MQTT lleva
-los resultados de detección, no el video.
+To test the camera without publishing MQTT messages add `--sin-mqtt`. To open a local
+preview window add `--ver`. The phone camera in the dashboard connects directly from the
+browser to the phone; MQTT carries the detection results, not the video.
 
-## Importar y probar el flujo
+### MQTT message format
 
-1. En Node-RED, hacé una copia de seguridad e importá
-   [`flows/flow_vision.json`](flows/flow_vision.json). Si ya importaste una
-   versión anterior, quitá solo las pestañas de este proyecto para evitar
-   duplicarlas.
-2. Configurá el broker MQTT para que coincida con el de `vision.py`. Si ambos
-   corren directamente en la Pi, usá `localhost` o `127.0.0.1`. En Docker,
-   `localhost` apunta al contenedor, no a la Pi.
-3. Hacé Deploy y abrí `http://IP_DE_LA_PI:1880/robot`.
-4. En “Cámara en vivo”, ingresá la URL del celular y conectá. La URL se guarda
-   en el navegador; el navegador también debe poder acceder al stream.
-5. Ejecutá `vision.py` sin `--sin-mqtt`. Presentá un color y comprobá la
-   detección en el dashboard.
+Example payload published on `robot/vision`:
 
-Si no aparecen mensajes, podés observar el tópico desde otra terminal:
+```json
+{"detectado": true, "color": "verde", "colores": ["verde", "amarillo"],
+ "x": 0.31, "area": 0.05, "modo": "color"}
+```
+
+| Field | Meaning |
+|---|---|
+| `modo` | detection mode: `color`, `movimiento` or `qr` |
+| `detectado` | `true` if something was found in the frame |
+| `color` / `colores` | largest detected color / all indicator colors detected |
+| `x` | horizontal position of the object (0 = left, 0.5 = center, 1 = right) |
+| `area` | fraction of the image covered by the object |
+| `texto` | QR content (only in `qr` mode) |
+
+> CLI flags, MQTT field names and the dashboard labels are in Spanish on purpose: they are
+> the existing interface shared with the Node-RED flow and its tests. Only the
+> documentation and code comments were translated to English.
+
+## Import and test the flow
+
+1. In Node-RED, back up your flows and import [`flows/flow_vision.json`](flows/flow_vision.json).
+   If you already imported an older version, remove only this project's tabs to avoid
+   duplicates.
+2. Configure the MQTT broker to match the one used by `vision.py`. If both run directly on
+   the Pi, use `localhost` or `127.0.0.1`. Inside Docker, `localhost` points to the
+   container, not to the Pi.
+3. Deploy and open `http://PI_IP:1880/robot`.
+4. In "Cámara en vivo" (live camera), enter the phone URL and connect. The URL is stored in
+   the browser; the browser must also be able to reach the stream.
+5. Run `vision.py` without `--sin-mqtt`, show a color to the camera and check the detection
+   in the dashboard.
+
+If no messages appear, watch the topic from another terminal:
 
 ```bash
 mosquitto_sub -h 127.0.0.1 -t robot/vision -v
 ```
 
-Para probar MQTT manualmente, publicá un mensaje de ejemplo:
+To test MQTT manually, publish a sample message:
 
 ```bash
 mosquitto_pub -h 127.0.0.1 -t robot/vision \
   -m '{"detectado":true,"x":0.5,"area":0.01,"modo":"prueba"}'
 ```
 
-## Seguridad y pruebas con el robot
+## Safety and tests with the robot
 
-El control manual y el sensor ultrasónico funcionan desde el flujo. El
-seguimiento visual es experimental, está apagado por defecto y no mide la
-distancia al objeto. El sensor ultrasónico y el botón STOP tienen prioridad
-para frenar; aun así, verificá el cableado y el sentido de los motores antes
-de mover el robot.
+Manual control and the ultrasonic sensor work through the flow. Visual follow is
+experimental, disabled by default and does not measure distance to the object. The
+ultrasonic sensor and the STOP button have priority to stop the robot; still, verify the
+wiring and motor direction before moving it.
 
-Probá primero con las ruedas levantadas, en un área despejada y con una persona
-junto al botón STOP. Activá el seguimiento solo después de comprobar motores,
-servo y sensor. Los pines BCM, tópicos MQTT y detalles de seguridad eléctrica
-están en [`docs/pines.md`](docs/pines.md).
+Test first with the wheels lifted, in a clear area and with a person next to the STOP
+button. Enable follow mode only after checking the motors, servo and sensor. BCM pins, MQTT
+topics and electrical safety details are in [`docs/pins.md`](docs/pins.md).
 
-## Problemas comunes
+## Troubleshooting
 
-- **`No module named cv2` o `paho`:** activá `.venv` y verificá que se haya
-  creado con `--system-site-packages`; en la Pi, instalá los paquetes indicados
-  con `apt`.
-- **`externally-managed-environment`:** no instales con `sudo pip`; usá los
-  paquetes del sistema y el entorno virtual de arriba.
-- **Mosquitto no conecta:** comprobá `sudo systemctl status mosquitto` y que
-  Python y Node-RED usen el mismo broker, puerto y tópico.
-- **No hay video:** probá la URL directamente desde el navegador del dashboard
-  y confirmá que el celular siga transmitiendo en la misma red.
-- **Nodos desconocidos en Node-RED o error del SR04:** instalá los módulos de
-  Node-RED indicados arriba y confirmá `python3-rpi.gpio` y los permisos GPIO.
+- **`No module named cv2` or `paho`:** activate `.venv` and check that it was created with
+  `--system-site-packages`; on the Pi, install the packages listed above with `apt`.
+- **`externally-managed-environment`:** do not install with `sudo pip`; use the system
+  packages and the virtual environment described above.
+- **Mosquitto does not connect:** check `sudo systemctl status mosquitto` and make sure
+  Python and Node-RED use the same broker, port and topic.
+- **No video:** open the URL directly in the dashboard browser and confirm that the phone is
+  still streaming on the same network.
+- **Unknown nodes in Node-RED or SR04 errors:** install the Node-RED modules listed above
+  and confirm `python3-rpi.gpio` and GPIO permissions.
 
-## Pruebas de software
+## Software tests
 
-Las pruebas de seguimiento y colores se pueden ejecutar sin conectar el robot:
+The follow and color tests can run without the robot connected:
 
 ```bash
 node --test tests/vision-follow.test.cjs
 python -m unittest discover -s tests -p 'test_vision_colors.py'
+```
+
+## Project structure
+
+```
+vision.py                  OpenCV color / motion / QR detection → MQTT publisher
+flows/flow_vision.json     Node-RED flow: dashboard, GPIO, ultrasonic sensor, follow
+docs/pins.md               BCM pin map, MQTT topics and follow-mode details
+docs/images/               Project photo
+tests/                     Flow logic tests (Node) and color detection tests (Python)
+requirements.txt           Python dependencies for non-Raspberry Pi systems
 ```
