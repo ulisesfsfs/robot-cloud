@@ -198,3 +198,7 @@ docs/images/               Project photo
 tests/                     Flow logic tests (Node) and color detection tests (Python)
 requirements.txt           Python dependencies for non-Raspberry Pi systems
 ```
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
